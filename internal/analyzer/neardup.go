@@ -84,6 +84,12 @@ func (c *nearDupCheck) findCandidates(repo string, newSize int64, cfg NearDupCon
 	if !cfg.Enabled || newSize <= 0 {
 		return nil, nil
 	}
+	if c.partialClone(repo) {
+		// Listing HEAD's blob sizes and reading candidates would make git
+		// fetch missing blobs from the promisor remote; some git versions do
+		// so even with GIT_NO_LAZY_FETCH=1.
+		return nil, []string{partialCloneNote}
+	}
 	// Distinguish an unborn HEAD from a failure to enumerate an existing tree.
 	if err := c.command(repo, "rev-parse", "--verify", "HEAD").Run(); err != nil {
 		if c.ctx.Err() != nil {
@@ -363,4 +369,22 @@ func (r *repoScan) nearDuplicates(files []FileImpact, cfg NearDupConfig) []strin
 		})...)
 	}
 	return notes
+}
+
+const partialCloneNote = "Near-duplicate discovery skipped: this is a partial clone, and reading HEAD's blobs could fetch them from the remote."
+
+// partialClone reports whether repo is a partial clone (it has a promisor
+// remote), where reading a missing blob fetches it.
+func (c *nearDupCheck) partialClone(repo string) bool {
+	out, err := c.command(repo, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`).Output()
+	if err != nil {
+		return false // exit 1: no such keys
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		key, val, _ := strings.Cut(line, " ")
+		if key == "extensions.partialclone" || strings.EqualFold(strings.TrimSpace(val), "true") {
+			return true
+		}
+	}
+	return false
 }

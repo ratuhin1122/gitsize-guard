@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write",
+        "matcher": "Bash|PowerShell|Write",
         "hooks": [
           {
             "type": "command",

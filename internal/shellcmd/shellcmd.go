@@ -100,8 +100,9 @@ var safeCommands = map[string]bool{
 // shells run a script given with -c or on stdin; runners run their
 // arguments as a command. Both can hide git invocations.
 var (
-	shells  = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
-	runners = map[string]bool{
+	shells    = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
+	launchers = map[string]bool{"cmd": true, "powershell": true, "pwsh": true}
+	runners   = map[string]bool{
 		"xargs": true, "eval": true, "sudo": true, "doas": true, "su": true, "timeout": true,
 		"nice": true, "watch": true, "parallel": true, "flock": true, "find": true,
 	}
@@ -185,7 +186,7 @@ func parse(p *Plan, command, cwd, home string, alias AliasFunc, depth int, st st
 		words, env := stripPrefix(sc.words)
 		if len(words) > 0 {
 			name := words[0]
-			base := filepath.Base(name.text)
+			base := cmdName(name.text)
 			switch {
 			case !name.dynamic && keywordCmds[name.text]:
 			case name.dynamic:
@@ -253,8 +254,28 @@ func parse(p *Plan, command, cwd, home string, alias AliasFunc, depth int, st st
 				if base != "find" || findRunsCommands(words) {
 					st = state{true, true}
 				}
+			case launchers[base]:
+				script, ok := launcherScript(base, words[1:])
+				switch {
+				case ok:
+					st = parse(p, script, dir, home, alias, depth+1, st)
+					if gitRe.MatchString(script) && verbRe.MatchString(script) && strings.ContainsAny(script, "%^`$") && !p.estimates(dir) {
+						widen(dir, false) // cmd/PowerShell expand variables the shell lexer can't read
+					}
+					if gitRe.MatchString(script) {
+						st.index = true
+					}
+				default:
+					if mentionsStaging(words) {
+						widen(dir, hasForce(words))
+					}
+					st = state{true, true}
+				}
 			case isInterpreter(base):
 				if script, ok := interpreterScript(base, words[1:]); ok {
+					if inertScript(base, script) {
+						break // only prints text: changes no files and no index
+					}
 					if gitRe.MatchString(script) {
 						st.index = true
 						if verbRe.MatchString(script) {
@@ -339,7 +360,7 @@ func rootRelative(sels []analyzer.Selection) []analyzer.Selection {
 		out[i].Pathspecs = make([]string, len(s.Pathspecs))
 		for k, spec := range s.Pathspecs {
 			switch {
-			case strings.HasPrefix(spec, ":") || filepath.IsAbs(spec):
+			case strings.HasPrefix(spec, ":") || isAbs(spec):
 				out[i].Pathspecs[k] = spec
 			case spec == ".":
 				out[i].Pathspecs[k] = ":/"
@@ -499,6 +520,11 @@ func parseGit(args []word, dir string, env []word, alias AliasFunc, depth int) g
 	if len(g.sels) > 0 && unknown != "" {
 		g.unresolved = "git " + g.sub + " in a repository chosen with " + unknown
 		g.sels = nil
+	}
+	for i := range g.sels {
+		for k, spec := range g.sels[i].Pathspecs {
+			g.sels[i].Pathspecs[k] = nativePath(spec)
+		}
 	}
 	return g
 }
@@ -975,7 +1001,7 @@ func cdTarget(dir string, args []word, home string) (target string, ok, absolute
 	if a.text == "-" {
 		return dir, false, false, false
 	}
-	return resolve(dir, a.text), true, filepath.IsAbs(a.text), false
+	return resolve(dir, a.text), true, isAbs(a.text), false
 }
 
 // mentionsStaging reports whether words run a git staging command: a "git"
@@ -1000,7 +1026,7 @@ func stagingTokens(words []word) bool {
 		if sawGit && isVerb(w.text) {
 			return true
 		}
-		if filepath.Base(w.text) == "git" {
+		if cmdName(w.text) == "git" {
 			sawGit = true
 		}
 	}
@@ -1040,6 +1066,7 @@ func isVerb(s string) bool {
 
 var interpreters = map[string]bool{
 	"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true,
+	"py": true, "pythonw": true, "pythonw3": true,
 }
 
 func isInterpreter(base string) bool {
@@ -1049,7 +1076,8 @@ func isInterpreter(base string) bool {
 func interpreterScript(base string, args []word) (string, bool) {
 	var flagShort, flagLong string
 	switch {
-	case base == "python" || base == "python3" || strings.HasPrefix(base, "python3.") || strings.HasPrefix(base, "python2."):
+	case base == "python" || base == "python3" || base == "py" || strings.HasPrefix(base, "pythonw") ||
+		strings.HasPrefix(base, "python3.") || strings.HasPrefix(base, "python2."):
 		flagShort = "c"
 	case base == "node":
 		flagShort = "ep"
@@ -1194,10 +1222,10 @@ func gitMetaFile(p string) bool {
 // current one (redirects to /dev/... are never recorded).
 func writesInto(dir string, targets []word) bool {
 	for _, t := range targets {
-		if t.dynamic || !filepath.IsAbs(t.text) {
+		if t.dynamic || !isAbs(t.text) {
 			return true
 		}
-		p := filepath.Clean(t.text)
+		p := resolve(dir, t.text)
 		if within(p, dir) || !inTempDir(p) {
 			return true
 		}
@@ -1229,8 +1257,33 @@ func findRunsCommands(words []word) bool {
 }
 
 func resolve(dir, p string) string {
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
+	if isAbs(p) {
+		return filepath.Clean(nativePath(p))
 	}
 	return filepath.Join(dir, p)
+}
+
+// CheckDirs moves selections whose directory does not exist (a cd, -C or
+// --work-tree target that is missing, or a Git Bash path that maps nowhere)
+// to Unresolved, so the caller asks instead of silently checking nothing.
+func (p *Plan) CheckDirs() {
+	kept := p.Selections[:0]
+	for _, s := range p.Selections {
+		if fi, err := os.Stat(s.Dir); err != nil || !fi.IsDir() {
+			p.unresolved("git commands in " + filepath.ToSlash(s.Dir) + ", which does not exist (a cd, -C or --work-tree target)")
+			continue
+		}
+		kept = append(kept, s)
+	}
+	p.Selections = kept
+}
+
+// estimates reports whether p already estimates everything pending in dir.
+func (p *Plan) estimates(dir string) bool {
+	for _, s := range p.Selections {
+		if s.Kind == analyzer.KindPending && s.Dir == filepath.Clean(dir) {
+			return true
+		}
+	}
+	return false
 }

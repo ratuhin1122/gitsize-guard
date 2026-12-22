@@ -1,8 +1,22 @@
 # Changelog
 
+## v0.4.2
+
+- Windows: map Git Bash paths (`/c/...`, `/cygdrive/c/...`) to drive paths before resolving `cd`, `-C`, `--git-dir`, `--work-tree` and pathspecs. Rooted MSYS paths such as `/tmp` count as outside the repository, so a commit message written to `/tmp` is no longer a false denial.
+- Normalize command names (directories, `.exe`, case on Windows), so `git.exe`, full paths to it, `python.exe`, `py`, `pythonw`, `node.exe`, `bash.exe` and `sh.exe` are recognised. Read the inline scripts of `cmd /c` (and `//c`), `powershell -Command` and `pwsh -c`.
+- A `cd`, `-C` or `--work-tree` target that does not exist now asks instead of being silently skipped.
+- Interpreter one-liners that provably only print text (for example `python -c "print('git is fine')"`) no longer cause a denial before `git commit`.
+- Guard the PowerShell tool: the hook matcher is now `Bash|PowerShell|Write`. Plain PowerShell commands are analyzed like Bash; variables, script blocks, here-strings, backtick escapes, or unreadable staging forms ask.
+- The shim no longer compiles inside a hook call. A missing or outdated build starts in the background under a lock; until the first build finishes, git staging commands ask ("still building") and other commands pass. A failed build is retried after 10 minutes.
+- Partial clones: skip near-duplicate candidate discovery with a note instead of reading HEAD's blobs, which made git 2.44.0 fetch them despite `GIT_NO_LAZY_FETCH=1`.
+- Generated-file content markers match only in the first 5 lines and at the start of a comment line.
+- Make the Windows test suite platform-aware (paths with drive letters, JSON-escaped paths, Git Bash instead of WSL `bash`, `gitsize.exe`); the 14 tests from issue #2 now pass.
+- Document `GITSIZE_BIN` requirements (`.cmd` is ignored), the 0 MB threshold behaviour, Windows launcher coverage, and correct the v0.4.1 entry about `make`/`npm run`/`yarn run`/`pnpm run`/`npx`.
+
 ## v0.4.1
 
-- Fix interpreter and script wrapper bypass: when an interpreter or runner (`python`, `python3`, `node`, `ruby`, `perl`, `php`, `sh -c`, `bash -c`, `make`, `npm run`, `yarn run`, `pnpm run`, `npx`) is followed in the same command line by `git add`, `git commit`, `git stage`, or `git update-index`, treat index mutations as unseen so the hook denies compound staging.
+- Fix interpreter and script wrapper bypass: when an interpreter (`python`, `python3`, `node`, `ruby`, `perl`, `php`, `sh -c`, `bash -c`) is followed in the same command line by `git add`, `git commit`, `git stage`, or `git update-index`, treat index mutations as unseen so the hook denies compound staging.
+- Correction (v0.4.2): this entry originally also listed `make`, `npm run`, `yarn run`, `pnpm run` and `npx`. Those are treated as changing files but not the index, so they are denied before `git add`, but **not** before a bare `git commit` (confirmed by an independent Windows audit). The README's Limitations section describes this.
 - Quoted script arguments (such as `python3 -c "..."` or `node -e "..."`) that contain the word `git` now count as potential index mutations.
 - Support `git update-index --add` and `--cacheinfo` forms during shell command parsing.
 - Add hook fail-safe: when the gitsize binary crashes or produces no output on a command that stages or commits with Git, emit an `ask` decision instead of silently failing open.

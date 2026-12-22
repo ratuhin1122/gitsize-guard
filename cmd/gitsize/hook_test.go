@@ -41,6 +41,16 @@ func hook(t *testing.T, payload map[string]any) (string, string) {
 	return d.HookSpecificOutput.PermissionDecision, d.HookSpecificOutput.PermissionDecisionReason
 }
 
+// jsonString encodes s as a JSON string, escaping Windows backslashes.
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func bash(cwd, command string) map[string]any {
 	return map[string]any{
 		"hook_event_name": "PreToolUse",
@@ -238,7 +248,7 @@ func TestHookConfigErrorKeepsValidSettings(t *testing.T) {
 	writeFile(t, filepath.Join(repo, "medium.bin"), randomBytes(t, 3*mib/2))
 	t.Setenv("GITSIZE_WARNING_MB", "1")
 	t.Setenv("GITSIZE_FAILURE_MB", "2MB") // invalid: the default failure applies, the warning is kept
-	in := `{"tool_name":"Bash","tool_input":{"command":"git add medium.bin"},"cwd":"` + repo + `"}`
+	in := `{"tool_name":"Bash","tool_input":{"command":"git add medium.bin"},"cwd":` + jsonString(t, repo) + `}`
 	var stdout, stderr bytes.Buffer
 	run([]string{"hook"}, strings.NewReader(in), &stdout, &stderr)
 	out := stdout.String()

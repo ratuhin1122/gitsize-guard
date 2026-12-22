@@ -117,9 +117,9 @@ func evaluateWithConfig(in hookio.Input, th analyzer.Thresholds, cfg analyzer.Ne
 	}
 
 	switch in.ToolName {
-	case "Bash":
-		home, _ := os.UserHomeDir()
-		plan := shellcmd.Parse(in.ToolInput.Command, cwd, home, gitAlias)
+	case "Bash", "PowerShell":
+		plan := parseCommand(in, cwd)
+		plan.CheckDirs()
 		if len(plan.Selections) == 0 && !plan.Unseen && len(plan.Unresolved) == 0 {
 			return "", "", 0
 		}
@@ -207,12 +207,20 @@ func evaluateWithConfig(in hookio.Input, th analyzer.Thresholds, cfg analyzer.Ne
 
 // stagesContent reports whether a Bash call is one the guard checks.
 func stagesContent(in hookio.Input) bool {
-	if in.ToolName != "Bash" {
+	if in.ToolName != "Bash" && in.ToolName != "PowerShell" {
 		return false
 	}
-	home, _ := os.UserHomeDir()
-	p := shellcmd.Parse(in.ToolInput.Command, in.Cwd, home, gitAlias)
+	p := parseCommand(in, in.Cwd)
 	return len(p.Selections) > 0 || p.Unseen || len(p.Unresolved) > 0
+}
+
+// parseCommand parses a Bash or PowerShell tool command.
+func parseCommand(in hookio.Input, cwd string) shellcmd.Plan {
+	home, _ := os.UserHomeDir()
+	if in.ToolName == "PowerShell" {
+		return shellcmd.ParsePowerShell(in.ToolInput.Command, cwd, home, gitAlias)
+	}
+	return shellcmd.Parse(in.ToolInput.Command, cwd, home, gitAlias)
 }
 
 func unseenReason(r *analyzer.Report, th analyzer.Thresholds) string {
@@ -406,7 +414,7 @@ func describe(r *analyzer.Report, th analyzer.Thresholds, v verdict) string {
 }
 
 var (
-	bashToolPattern   = regexp.MustCompile(`"tool_name"\s*:\s*"Bash"`)
+	bashToolPattern   = regexp.MustCompile(`"tool_name"\s*:\s*"(Bash|PowerShell)"`)
 	gitCmdPattern     = regexp.MustCompile(`(?i)(?:^|[^a-zA-Z0-9_.-])git(?:[^a-zA-Z0-9_-]|$)`)
 	gitStagingPattern = regexp.MustCompile(`(?:^|[^a-zA-Z0-9_-])(add|stage|commit|update-index)(?:[^a-zA-Z0-9_-]|$)`)
 )

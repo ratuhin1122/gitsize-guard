@@ -1741,3 +1741,121 @@ Comparison output (only failures outside the baseline):
 }
 ```
 
+
+## v0.4.2 verification — 2026-12-22
+
+Environment: Windows 11 Pro 10.0.26300, `git version 2.44.0.windows.1`, `go version go1.27.0 windows/amd64`. Linux was run in Docker (see below); macOS was not run. The new CI workflow (`.github/workflows/ci.yml`) runs gofmt, vet and `go test -race -count=1 ./...` on `ubuntu-latest` and `windows-latest`; see the PR for its results.
+
+### Three consecutive full race runs
+
+`go test -race -count=1 -json ./...`, three times, compared against `baseline-v0.4.2.txt` (the 14 issue #2 failures).
+
+| Run | Exit | Time | Passed tests | Baseline failures still failing | New failures | Race/panic/timeout problems |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 250 s | 677 | 0 | 0 | 0 |
+| 2 | 0 | 250 s | 677 | 0 | 0 | 0 |
+| 3 | 0 | 275 s | 677 | 0 | 0 | 0 |
+
+All five packages (`generated`, `shellcmd`, `similarity`, `analyzer`, `gitsize`) passed in every run. Comparison output, trimmed to the failure fields:
+
+```json
+{
+  "1": { "baseline_failures_still_failing": [], "new_failures": [], "runtime_problems": [] },
+  "2": { "baseline_failures_still_failing": [], "new_failures": [], "runtime_problems": [] },
+  "3": { "baseline_failures_still_failing": [], "new_failures": [], "runtime_problems": [] }
+}
+```
+
+New v0.4.2 tests, top-level results from run 1:
+
+```
+PASS TestHookGitBashPaths (3.09s)
+PASS TestHookWindowsLaunchers (5.75s)
+PASS TestHookMissingTarget (0.47s)
+PASS TestHookTmpMessageFile (1.28s)
+PASS TestHookPowerShell (3.59s)
+PASS TestHookPartialCloneDoesNotFetch (3.43s)
+PASS TestShimBuildsFromSource (12.06s)
+PASS TestShimColdStartRace (5.03s)
+PASS TestShimFailedBuildIsNotRetriedEveryCall (3.42s)
+```
+
+### Linux (Docker and CI)
+
+The first CI run on `ubuntu-latest` (git 2.56.1, go1.27.5) failed one test, reproduced in a `golang:1.27` container (go1.27.5, git 2.47.3):
+
+```
+--- FAIL: TestParseGitBashForms (0.00s)
+    windows_test.go:138: Selections("cd /cygdrive/d/proj && git add .") = [{Dir:/work/repo/cygdrive/d/proj Kind:0 Pathspecs:[.] Force:false Renormalize:false}], want dir D:/proj
+    windows_test.go:138: Selections("git -C /e/x add .") = [{Dir:/work/repo/e/x Kind:0 Pathspecs:[.] Force:false Renormalize:false}], want dir E:/x
+FAIL	github.com/ratuhin1122/gitsize-guard/internal/shellcmd	0.191s
+```
+
+The test forced the parser's Windows flag on a Linux host, where `filepath.IsAbs("D:/proj")` is false, so the drive path was joined to the cwd. This is a test problem: Git Bash paths never reach the parser outside Windows, and with the flag off `/cygdrive/d/proj` is kept as is. The test now runs only on Windows (where it passes). After the change, in the same container:
+
+```
+gofmt: []
+vet ok
+test exit=0
+ok  	github.com/ratuhin1122/gitsize-guard/cmd/gitsize	100.380s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/analyzer	52.009s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/generated	1.118s
+?   	github.com/ratuhin1122/gitsize-guard/internal/hookio	[no test files]
+ok  	github.com/ratuhin1122/gitsize-guard/internal/shellcmd	1.225s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/similarity	13.217s
+```
+
+### Partial clone (GIT_TRACE)
+
+`git clone --filter=blob:none` of a local origin, a near-duplicate and a new 12 MB file staged, hook run with `GIT_TRACE=1`:
+
+| Build | git calls traced | `fetch` lines | Missing blobs before → after |
+| --- | ---: | ---: | --- |
+| v0.4.2 (near-dup skipped, note emitted) | 22 | 0 | 3 → 3 |
+| without the fix | 38 | 12 | 3 → 0 |
+
+The decision is still `deny` for the 12 MB file; only near-duplicate discovery is skipped.
+
+### Cold start
+
+The shim now builds in the background under a lock and answers `ask` ("still building its checker") for git staging commands meanwhile; other commands stay silent.
+
+- First call with an empty build cache: 2.3–3.0 s (returns `ask`).
+- Background build: 27–45 s with an empty Go cache, about 7.2 s with a warm one.
+- Warm calls through the shim: 2.5–3.4 s for `git add` (binary alone 1.3–1.7 s); 1.5–1.9 s for `ls` (binary alone 0.25 s).
+- Live check in a real Claude Code hook: the background build survived the hook process (lock 12:49:55, binary 12:49:59).
+
+### Still unfixed (real output)
+
+`python -I unfixed.py` against `gitsize-0.4.2.exe`:
+
+```
+# gitsize hook, GITSIZE_FAILURE_MB=2, repo with a 3 MB big.bin committed on branch feature
+Bash 'git merge feature': exit=0 decision=(none, empty stdout)
+Bash 'git cherry-pick feature': exit=0 decision=(none, empty stdout)
+Bash 'git revert --no-edit HEAD': exit=0 decision=(none, empty stdout)
+Bash 'git commit-tree feature^{tree} -m x': exit=0 decision=(none, empty stdout)
+Bash 'git am big.patch': exit=0 decision=(none, empty stdout)
+Edit a.txt with a 3 MB new_string: exit=0 decision=(none, empty stdout)
+control, Bash 'git add new.bin' (new 3 MB file): exit=0 decision=deny
+clean filter: Bash 'git add f.dat' (2 MB, filter=mark): exit=0 decision=deny; filter ran during the check: True
+```
+
+Headless `claude -p` behaviour for an `ask` was not re-run for v0.4.2.
+
+### Packaging and formatting
+
+```
+$ claude plugin validate . --strict
+✔ Validation passed
+$ gofmt -l .
+(no output)
+```
+
+`validate` also warned about the local, gitignored `bin/gitsize.exe`, which is not shipped.
+
+### Correction to the v0.4.1 section
+
+The v0.4.1 section above lists `make`, `npm/yarn/pnpm run` and `npx` as fixed. That was wrong for a bare `git commit`: those forms are treated as changing files but not the index, so they are denied before `git add` but not before `git commit -m x`. The v0.4.1 CHANGELOG entry has been corrected. The v0.4.1 text is left as written.
+
+Nothing in this section was tested in headless mode, and no merge or release tag was created.
