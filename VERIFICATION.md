@@ -1744,7 +1744,7 @@ Comparison output (only failures outside the baseline):
 
 ## v0.4.2 verification — 2026-12-22
 
-Environment: Windows 11 Pro 10.0.26300, `git version 2.44.0.windows.1`, `go version go1.27.0 windows/amd64`. Linux and macOS were **not** run locally (no Go in WSL); `GOOS=linux go vet ./...` passed. The new CI workflow (`.github/workflows/ci.yml`) runs gofmt, vet and `go test -race -count=1 ./...` on `ubuntu-latest` and `windows-latest`; see the PR for its results.
+Environment: Windows 11 Pro 10.0.26300, `git version 2.44.0.windows.1`, `go version go1.27.0 windows/amd64`. Linux was run in Docker (see below); macOS was not run. The new CI workflow (`.github/workflows/ci.yml`) runs gofmt, vet and `go test -race -count=1 ./...` on `ubuntu-latest` and `windows-latest`; see the PR for its results.
 
 ### Three consecutive full race runs
 
@@ -1778,6 +1778,31 @@ PASS TestHookPartialCloneDoesNotFetch (3.43s)
 PASS TestShimBuildsFromSource (12.06s)
 PASS TestShimColdStartRace (5.03s)
 PASS TestShimFailedBuildIsNotRetriedEveryCall (3.42s)
+```
+
+### Linux (Docker and CI)
+
+The first CI run on `ubuntu-latest` (git 2.56.1, go1.27.5) failed one test, reproduced in a `golang:1.27` container (go1.27.5, git 2.47.3):
+
+```
+--- FAIL: TestParseGitBashForms (0.00s)
+    windows_test.go:138: Selections("cd /cygdrive/d/proj && git add .") = [{Dir:/work/repo/cygdrive/d/proj Kind:0 Pathspecs:[.] Force:false Renormalize:false}], want dir D:/proj
+    windows_test.go:138: Selections("git -C /e/x add .") = [{Dir:/work/repo/e/x Kind:0 Pathspecs:[.] Force:false Renormalize:false}], want dir E:/x
+FAIL	github.com/ratuhin1122/gitsize-guard/internal/shellcmd	0.191s
+```
+
+The test forced the parser's Windows flag on a Linux host, where `filepath.IsAbs("D:/proj")` is false, so the drive path was joined to the cwd. This is a test problem: Git Bash paths never reach the parser outside Windows, and with the flag off `/cygdrive/d/proj` is kept as is. The test now runs only on Windows (where it passes). After the change, in the same container:
+
+```
+gofmt: []
+vet ok
+test exit=0
+ok  	github.com/ratuhin1122/gitsize-guard/cmd/gitsize	100.380s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/analyzer	52.009s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/generated	1.118s
+?   	github.com/ratuhin1122/gitsize-guard/internal/hookio	[no test files]
+ok  	github.com/ratuhin1122/gitsize-guard/internal/shellcmd	1.225s
+ok  	github.com/ratuhin1122/gitsize-guard/internal/similarity	13.217s
 ```
 
 ### Partial clone (GIT_TRACE)

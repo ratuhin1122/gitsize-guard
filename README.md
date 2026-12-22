@@ -323,7 +323,7 @@ Per-file `generated` metadata contains `category`, `confidence` (`strong` or `we
     ```
   - An `ask` decision needs a person to confirm it, so it stalls in headless or non-interactive runs (`claude -p`). This was not re-run for v0.4.2.
 - If a near-duplicate or generated-file deadline expires while measured size risk is low, the skip note stays in the CLI report and does not itself trigger an `ask`. The [tiny-budget regression test](cmd/gitsize/generated_budget_test.go) reproduces exit `0` with both stdout and stderr empty. **A budget skip does not override a completed size-based warning or denial.** This reproduction does not establish why the earlier oversized-file check returned no decision; that cause remains unresolved.
-- The 14 Windows test failures tracked in [issue #2](https://github.com/ratuhin1122/gitsize-guard/issues/2) pass as of v0.4.2 on Windows 11 with git 2.44.0, from both PowerShell and Git Bash. The suite has not been rerun on Linux or macOS for v0.4.2. See [VERIFICATION.md](VERIFICATION.md) for recorded checks.
+- The 14 Windows test failures tracked in [issue #2](https://github.com/ratuhin1122/gitsize-guard/issues/2) pass as of v0.4.2 on Windows 11 with git 2.44.0, from both PowerShell and Git Bash. The full suite also passes on Linux (go1.27.5 in Docker); it has not been run on macOS. See [VERIFICATION.md](VERIFICATION.md) for recorded checks.
 - **Confirmed in a live Claude Code session by an independent tester on Linux (v0.4.0).**
 
 <details>
@@ -342,7 +342,7 @@ Per-file `generated` metadata contains `category`, `confidence` (`strong` or `we
 ## Roadmap
 
 - Verify the plugin in a live Claude Code session and record the demo.
-- Run the v0.4.2 suite on Linux and macOS.
+- Run the v0.4.2 suite on macOS.
 - Explore historical repository-growth tracking.
 
 ## Contributing

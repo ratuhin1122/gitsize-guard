@@ -2,6 +2,7 @@ package shellcmd
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/ratuhin1122/gitsize-guard/internal/analyzer"
@@ -128,6 +129,12 @@ func TestParseLauncherUnseen(t *testing.T) {
 }
 
 func TestParseGitBashForms(t *testing.T) {
+	// Drive paths only resolve with Windows path rules (filepath.IsAbs,
+	// filepath.Join), which the windows flag cannot switch on elsewhere.
+	// Git Bash paths never reach the parser on other systems.
+	if runtime.GOOS != "windows" {
+		t.Skip("drive-letter paths need Windows path rules")
+	}
 	withWindows(t, true)
 	for _, tc := range []struct{ cmd, dir string }{
 		{"cd /cygdrive/d/proj && git add .", "D:/proj"},
