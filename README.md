@@ -24,15 +24,11 @@ gitsize-guard adds a size check to Claude Code's tool flow before those addition
 
 ## Demo
 
-<!-- TODO: Replace assets/demo.gif with a recording after testing in a live Claude Code session. -->
-![Demo placeholder: live recording pending](assets/demo.gif)
+![gitsize-guard blocking a 150 MB commit in a Claude Code session](assets/demo.gif)
 
-**This is a placeholder, not a recorded demo.** The following is an illustrative denial, not captured output:
+A recorded Claude Code session (2.1.355, Sonnet 5.6) with gitsize-guard 0.4.2 loaded via `--plugin-dir`. Asked to commit a 150 MB `model.bin`, Claude ran `git add model.bin && git commit ...`. The hook denied it before it ran, and Claude suggested Git LFS instead. Afterward, `git status` still shows `?? model.bin`, the log has only the initial commit, and `size-pack` is 0 bytes.
 
-```text
-Denied: adding model.bin would exceed the repository-growth threshold.
-Use Git LFS for large binary files, for example: git lfs track "*.bin"
-```
+The animation replays the session's `stream-json` log. Commands, hook output and replies come from the log unchanged, except that long lines are wrapped and parts of the long output are collapsed (marked `…`). The session ran headless (`claude -p`), so the interactive TUI is not shown.
 
 <details>
 <summary>Try the demo or check a threshold locally</summary>
