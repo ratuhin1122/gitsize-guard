@@ -69,7 +69,7 @@ func TestGeneratedAllowSkipsAndStrictWeak(t *testing.T) {
 		t.Fatalf("file allow=%+v err=%v", r, err)
 	}
 	impact := FileImpact{FilePath: filepath.ToSlash(file), SizeBytes: 12, GrowthBytes: 12}
-	if notes := CheckGenerated(repo, &impact, []byte("@generated"), DefaultGeneratedConfig()); len(notes) != 0 || impact.Generated != nil {
+	if notes := CheckGenerated(repo, &impact, []byte("// @generated"), DefaultGeneratedConfig()); len(notes) != 0 || impact.Generated != nil {
 		t.Fatalf("allowlisted content: %+v notes=%v", impact, notes)
 	}
 }

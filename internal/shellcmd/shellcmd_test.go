@@ -3,16 +3,35 @@ package shellcmd
 import (
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/ratuhin1122/gitsize-guard/internal/analyzer"
 )
 
+// Fake absolute paths. On Windows they live on drive C:, which Git Bash
+// spells /c/..., and a home directory has a drive letter too.
 var (
-	cwd  = filepath.FromSlash("/work/repo")
-	home = filepath.FromSlash("/home/me")
+	cwd  = native("/work/repo")
+	home = native("/home/me")
 )
+
+// native is the parser's result for the absolute path p ("/r" style).
+func native(p string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Clean("C:" + filepath.FromSlash(p))
+	}
+	return filepath.FromSlash(p)
+}
+
+// sh is how a shell command spells the absolute path p on this platform.
+func sh(p string) string {
+	if runtime.GOOS == "windows" {
+		return "/c" + p
+	}
+	return p
+}
 
 func paths(dir string, specs ...string) analyzer.Selection {
 	return analyzer.Selection{Dir: filepath.Clean(dir), Kind: analyzer.KindPaths, Pathspecs: specs}
@@ -57,11 +76,11 @@ func TestSelections(t *testing.T) {
 		{"pathspec from stdin", "ls *.bin | git add --pathspec-from-file=-", []analyzer.Selection{pending(cwd)}},
 		{"-C", "git -C sub add x.bin", []analyzer.Selection{paths(cwd+"/sub", "x.bin")}},
 		{"-c config", "git -c core.autocrlf=false add x.bin", []analyzer.Selection{paths(cwd, "x.bin")}},
-		{"--work-tree", "git --git-dir=/r/.git --work-tree=/r add -A", []analyzer.Selection{paths("/r", ":/")}},
-		{"--git-dir of a .git directory", "git --git-dir /r/.git add y", []analyzer.Selection{paths("/r", "y")}},
-		{"GIT_WORK_TREE assignment", "GIT_DIR=/r/.git GIT_WORK_TREE=/r git add y", []analyzer.Selection{paths("/r", "y")}},
+		{"--work-tree", "git --git-dir=" + sh("/r/.git") + " --work-tree=" + sh("/r") + " add -A", []analyzer.Selection{paths(native("/r"), ":/")}},
+		{"--git-dir of a .git directory", "git --git-dir " + sh("/r/.git") + " add y", []analyzer.Selection{paths(native("/r"), "y")}},
+		{"GIT_WORK_TREE assignment", "GIT_DIR=" + sh("/r/.git") + " GIT_WORK_TREE=" + sh("/r") + " git add y", []analyzer.Selection{paths(native("/r"), "y")}},
 		{"cd first", "cd sub && git add .", []analyzer.Selection{paths(cwd+"/sub", ".")}},
-		{"cd absolute", "cd /other && git add .", []analyzer.Selection{paths("/other", ".")}},
+		{"cd absolute", "cd " + sh("/other") + " && git add .", []analyzer.Selection{paths(native("/other"), ".")}},
 		{"cd home", "cd ~/proj; git add x", []analyzer.Selection{paths(home+"/proj", "x")}},
 		{"subshell cd is scoped", "(cd sub && git add a) && git add b", []analyzer.Selection{paths(cwd+"/sub", "a"), paths(cwd, "b")}},
 		{"pushd popd", "pushd sub && git add a && popd && git add b", []analyzer.Selection{paths(cwd+"/sub", "a"), paths(cwd, "b")}},
@@ -90,7 +109,7 @@ func TestSelections(t *testing.T) {
 		{"script on stdin", "bash <<'EOF'\ngit add big.bin\nEOF", []analyzer.Selection{paths(cwd, "big.bin")}},
 		{"here-string script", `sh <<< "git add big.bin"`, []analyzer.Selection{paths(cwd, "big.bin")}},
 		{"script file is opaque", "bash release.sh", nil},
-		{"indirect after cd", "cd /other && xargs git add < list.txt", []analyzer.Selection{pending("/other")}},
+		{"indirect after cd", "cd " + sh("/other") + " && xargs git add < list.txt", []analyzer.Selection{pending(native("/other"))}},
 		{"dynamic git binary", `"$GIT" add big.bin`, []analyzer.Selection{pending(cwd)}},
 		{"git from substitution", "$(which git) commit -am x", []analyzer.Selection{pending(cwd)}},
 		{"substitution with git", "echo $(git add big.bin)", []analyzer.Selection{paths(cwd, "big.bin")}},
@@ -219,7 +238,7 @@ func TestParseUnresolved(t *testing.T) {
 	}{
 		{`cd "$DIR" && git add .`, "cd"},
 		{`cd "$(git rev-parse --show-toplevel)" && git status && echo "nothing to commit"`, ""},
-		{`cd "$DIR" && cd /abs && git add .`, ""},
+		{`cd "$DIR" && cd ` + sh("/abs") + ` && git add .`, ""},
 		{"git --git-dir=/x/repo.git add y", "--git-dir"},
 		{`git -C "$REPO" add big.bin`, "-C"},
 		{`git -C "$REPO" status`, ""},
@@ -229,7 +248,7 @@ func TestParseUnresolved(t *testing.T) {
 		{"git submodule foreach git add -A", "submodule"},
 		{"git --work-tree=/b add big.bin", "--work-tree"},
 		{"GIT_WORK_TREE=/b git add big.bin", "--work-tree"},
-		{"git --git-dir=/r/.git --work-tree=/r add -A", ""},
+		{"git --git-dir=" + sh("/r/.git") + " --work-tree=" + sh("/r") + " add -A", ""},
 		{`cd "$(git rev-parse --show-toplevel)" && cd sub && git add x`, "cd"},
 	}
 	for _, tc := range tests {

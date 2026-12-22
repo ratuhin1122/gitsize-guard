@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +25,7 @@ func repoRootDir(t *testing.T) string {
 
 func runShim(t *testing.T, shim, dir string, env []string, payload string) (string, int) {
 	t.Helper()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skip("bash not found on PATH")
-	}
-	cmd := exec.Command("bash", shim)
+	cmd := exec.Command(shimBash(t), shim)
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader(payload)
@@ -41,6 +39,52 @@ func runShim(t *testing.T, shim, dir string, env []string, payload string) (stri
 		t.Fatalf("running shim: %v", err)
 	}
 	return stdout.String(), code
+}
+
+// shimBash returns the bash Claude Code runs hooks with. On Windows that is
+// Git Bash, found next to git; the bash.exe on PATH is usually WSL's.
+func shimBash(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		p, err := exec.LookPath("bash")
+		if err != nil {
+			t.Skip("bash not found on PATH")
+		}
+		return p
+	}
+	gitExe, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found on PATH, so Git Bash can't be located")
+	}
+	for dir := filepath.Dir(gitExe); ; dir = filepath.Dir(dir) {
+		for _, c := range []string{filepath.Join(dir, "bin", "bash.exe"), filepath.Join(dir, "usr", "bin", "bash.exe")} {
+			if _, err := os.Stat(c); err == nil {
+				return c
+			}
+		}
+		if filepath.Dir(dir) == dir {
+			t.Skip("Git Bash not found near " + gitExe)
+		}
+	}
+}
+
+// shPath spells a native directory the way bash expects it in PATH.
+func shPath(p string) string {
+	if runtime.GOOS != "windows" {
+		return p
+	}
+	if v := filepath.VolumeName(p); len(v) == 2 && v[1] == ':' {
+		return "/" + strings.ToLower(v[:1]) + filepath.ToSlash(p[2:])
+	}
+	return filepath.ToSlash(p)
+}
+
+// exe is the platform's executable suffix.
+func exe() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
 
 func thisShim(t *testing.T) string {
@@ -191,6 +235,22 @@ func TestShimFallbackLooksOnlyAtTheCommand(t *testing.T) {
 	}
 }
 
+// waitForBuild waits until no background build holds a lock under data.
+func waitForBuild(t *testing.T, data string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		locks, _ := filepath.Glob(filepath.Join(data, "bin", "*", ".lock"))
+		if len(locks) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background build still running after 5 minutes: %v", locks)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 func TestShimBuildsFromSource(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary; skipped in -short mode")
@@ -204,23 +264,31 @@ func TestShimBuildsFromSource(t *testing.T) {
 	repo := newRepo(t)
 	writeFile(t, filepath.Join(repo, "big.bin"), randomBytes(t, 3*mib))
 	data := t.TempDir()
+	t.Cleanup(func() { waitForBuild(t, data) }) // before TempDir removes data
 
 	env := append(os.Environ(),
-		"PATH="+filepath.Dir(goBin)+":/usr/bin:/bin",
+		"PATH="+shPath(filepath.Dir(goBin))+":/usr/bin:/bin",
 		"CLAUDE_PLUGIN_DATA="+data,
 		"GITSIZE_FAILURE_MB=2",
 		"GOOS=plan9", "GOARCH=386", "GOFLAGS=-mod=vendor", // must not leak into the build
 	)
+	decide := func(env []string, command string) string {
+		t.Helper()
+		out, code := runShim(t, shim, repo, env, bashPayload(command))
+		if code != 0 {
+			t.Fatalf("shim exited %d, output %q", code, out)
+		}
+		return out
+	}
 	deny := func(env []string) {
 		t.Helper()
-		out, code := runShim(t, shim, repo, env, bashPayload("git add big.bin"))
-		if code != 0 || !strings.Contains(out, `"deny"`) || !strings.Contains(out, "big.bin") {
-			t.Fatalf("exit %d, output %q; want a deny naming big.bin", code, out)
+		if out := decide(env, "git add big.bin"); !strings.Contains(out, `"deny"`) || !strings.Contains(out, "big.bin") {
+			t.Fatalf("output %q; want a deny naming big.bin", out)
 		}
 	}
 	built := func() time.Time {
 		t.Helper()
-		bins, _ := filepath.Glob(filepath.Join(data, "bin", "*", "gitsize"))
+		bins, _ := filepath.Glob(filepath.Join(data, "bin", "*", "gitsize"+exe()))
 		if len(bins) != 1 {
 			t.Fatalf("expected one cached binary, found %v", bins)
 		}
@@ -231,10 +299,25 @@ func TestShimBuildsFromSource(t *testing.T) {
 		return info.ModTime()
 	}
 
+	// Empty cache: the hook call does not compile. Staging asks, other
+	// commands pass, and the build finishes in the background.
+	start := time.Now()
+	if out := decide(env, "git add big.bin"); !strings.Contains(out, `"ask"`) || !strings.Contains(out, "still building") {
+		t.Fatalf("first call: output %q; want an ask saying the guard is still building", out)
+	}
+	t.Logf("first call with an empty cache returned in %v", time.Since(start))
+	if out := decide(env, "ls -la"); out != "" {
+		t.Errorf("non-git command during the build: output %q, want none", out)
+	}
+	waitForBuild(t, data)
+	t.Logf("background build finished %v after the first call", time.Since(start))
+	start = time.Now()
 	deny(env)
+	t.Logf("warm call returned in %v", time.Since(start))
 	first := built()
 
 	deny(env) // unchanged source: reuse
+	waitForBuild(t, data)
 	if !built().Equal(first) {
 		t.Error("the cached binary was rebuilt although the source did not change")
 	}
@@ -242,7 +325,7 @@ func TestShimBuildsFromSource(t *testing.T) {
 	// Without go on PATH, an up-to-date cached binary is still used.
 	stubDir := t.TempDir()
 	writeScript(t, filepath.Join(stubDir, "go"), "exit 1")
-	deny(append(env, "PATH="+stubDir+":/usr/bin:/bin"))
+	deny(append(env, "PATH="+shPath(stubDir)+":/usr/bin:/bin"))
 
 	// Touching the source without changing it keeps the build...
 	future := time.Now().Add(time.Hour)
@@ -251,11 +334,13 @@ func TestShimBuildsFromSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	deny(env)
+	waitForBuild(t, data)
 	if !built().Equal(first) {
 		t.Error("the cached binary was rebuilt although only an mtime changed")
 	}
 
-	// ...while changing its content triggers a rebuild.
+	// ...while changing its content triggers a background rebuild, and the
+	// older binary keeps guarding meanwhile.
 	f, err := os.OpenFile(src, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +348,89 @@ func TestShimBuildsFromSource(t *testing.T) {
 	f.WriteString("\n// changed\n")
 	f.Close()
 	deny(env)
+	waitForBuild(t, data)
 	if built().Equal(first) {
 		t.Error("the cached binary was not rebuilt after the source changed")
+	}
+	deny(env)
+}
+
+// Two hook calls racing on an empty cache start one build and end with one
+// healthy binary.
+func TestShimColdStartRace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary; skipped in -short mode")
+	}
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go not found on PATH")
+	}
+	plugin := copySource(t)
+	shim := filepath.Join(plugin, "hooks", "pretooluse-gitsize.sh")
+	repo := newRepo(t)
+	writeFile(t, filepath.Join(repo, "big.bin"), randomBytes(t, 3*mib))
+	data := t.TempDir()
+	t.Cleanup(func() { waitForBuild(t, data) })
+	env := append(os.Environ(),
+		"PATH="+shPath(filepath.Dir(goBin))+":/usr/bin:/bin",
+		"CLAUDE_PLUGIN_DATA="+data,
+		"GITSIZE_FAILURE_MB=2",
+	)
+
+	outs := make(chan string, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			out, _ := runShim(t, shim, repo, env, bashPayload("git add big.bin"))
+			outs <- out
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		if out := <-outs; !strings.Contains(out, `"ask"`) && !strings.Contains(out, `"deny"`) {
+			t.Errorf("racing call %d: output %q, want ask (building) or deny", i+1, out)
+		}
+	}
+	waitForBuild(t, data)
+
+	entries, _ := filepath.Glob(filepath.Join(data, "bin", "*", "*"))
+	hidden, _ := filepath.Glob(filepath.Join(data, "bin", "*", ".*"))
+	bins, _ := filepath.Glob(filepath.Join(data, "bin", "*", "gitsize"+exe()))
+	if len(bins) != 1 || len(hidden) != 0 {
+		t.Fatalf("want exactly one binary and no leftovers; files %v, hidden %v", entries, hidden)
+	}
+	if out, err := exec.Command(bins[0], "help").CombinedOutput(); err != nil {
+		t.Fatalf("cached binary is not healthy: %v\n%s", err, out)
+	}
+	out, _ := runShim(t, shim, repo, env, bashPayload("git add big.bin"))
+	if !strings.Contains(out, `"deny"`) {
+		t.Errorf("after the build: output %q, want deny", out)
+	}
+}
+
+// A build that fails is not retried on every call: until it is retried, git
+// staging commands get the "inactive" ask rather than "still building".
+func TestShimFailedBuildIsNotRetriedEveryCall(t *testing.T) {
+	plugin := copySource(t)
+	shim := filepath.Join(plugin, "hooks", "pretooluse-gitsize.sh")
+	data := t.TempDir()
+	t.Cleanup(func() { waitForBuild(t, data) })
+	stubDir := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	writeScript(t, filepath.Join(stubDir, "go"), "echo x >> '"+shPath(calls)+"'; exit 1")
+	env := []string{"PATH=" + shPath(stubDir) + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CLAUDE_PLUGIN_DATA=" + data}
+
+	out, _ := runShim(t, shim, t.TempDir(), env, bashPayload("git add x"))
+	if !strings.Contains(out, "still building") {
+		t.Fatalf("first call: %q, want still building", out)
+	}
+	waitForBuild(t, data)
+	for i := 0; i < 2; i++ {
+		out, _ = runShim(t, shim, t.TempDir(), env, bashPayload("git add x"))
+		if !strings.Contains(out, `"ask"`) || !strings.Contains(out, "inactive") {
+			t.Fatalf("after a failed build: %q, want the inactive ask", out)
+		}
+	}
+	waitForBuild(t, data)
+	if b, _ := os.ReadFile(calls); strings.Count(string(b), "x") != 1 {
+		t.Errorf("go was run %d times, want 1", strings.Count(string(b), "x"))
 	}
 }

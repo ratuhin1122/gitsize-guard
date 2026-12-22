@@ -257,14 +257,14 @@ func TestHookSurfacesConfigErrors(t *testing.T) {
 	repo := newRepo(t)
 	writeFile(t, filepath.Join(repo, "small.txt"), []byte("hi"))
 	t.Setenv("GITSIZE_FAILURE_MB", "40MB")
-	in := `{"tool_name":"Bash","tool_input":{"command":"git add small.txt"},"cwd":"` + repo + `"}`
+	in := `{"tool_name":"Bash","tool_input":{"command":"git add small.txt"},"cwd":` + jsonString(t, repo) + `}`
 	var stdout, stderr bytes.Buffer
 	run([]string{"hook"}, strings.NewReader(in), &stdout, &stderr)
 	if !strings.Contains(stdout.String(), `"ask"`) || !strings.Contains(stdout.String(), "configuration error") {
 		t.Errorf("invalid GITSIZE_FAILURE_MB should be surfaced on git staging commands; got %q", stdout.String())
 	}
 	stdout.Reset()
-	run([]string{"hook"}, strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"`+repo+`"}`), &stdout, &stderr)
+	run([]string{"hook"}, strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"ls"},"cwd":`+jsonString(t, repo)+`}`), &stdout, &stderr)
 	if stdout.Len() != 0 {
 		t.Errorf("unrelated commands should stay silent; got %q", stdout.String())
 	}
