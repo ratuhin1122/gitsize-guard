@@ -1999,3 +1999,13 @@ $ claude plugin validate . --strict
 ```
 
 `validate` again warned about the local, gitignored `bin/gitsize.exe`, which is not shipped. Linux is covered by the pull request's CI, not by a local run; macOS was not tested. No tag or release was created.
+
+### CI: background git maintenance in test setup
+
+The first CI run for the pull request passed on Windows and failed on Ubuntu, in two existing tests (`TestGeneratedReadOnlyIntegration` and `TestGeneratedTrackedPrefixes`):
+
+```text
+analysis changed or removed .git file "objects/maintenance.lock"
+```
+
+The analyzer did not touch that file. `git commit` in the test setup starts `git maintenance run --auto` in the background on newer git versions, and its lock file disappeared between the two checksums. The failure did not reproduce locally, but its cause did: on git 2.53.0 (WSL Ubuntu), the three `.git` checksum tests started background maintenance 23 times. The test setup now sets `maintenance.auto=false`, which brings that to 0. The assertions and production code are unchanged.
