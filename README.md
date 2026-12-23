@@ -3,7 +3,7 @@
 <img src="assets/banner.svg" alt="gitsize-guard — Stop AI agents from bloating your Git repo." width="1280">
 
 [![MIT license](https://img.shields.io/badge/license-MIT-52cbd5)](LICENSE)
-[![Latest tag](https://img.shields.io/github/v/tag/ratuhin1122/gitsize-guard?label=release)](https://github.com/ratuhin1122/gitsize-guard/tags)
+[![Latest tag](https://img.shields.io/github/v/tag/ratuhin1122/gitsize-guard?label=release)](https://github.com/ratuhin1122/gitsize-guard/releases)
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8)](https://go.dev/doc/install)
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-a78bfa)](.claude-plugin/plugin.json)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-52cbd5)](CONTRIBUTING.md)
@@ -11,7 +11,7 @@
 
 A Claude Code plugin that checks repository growth before `Write`, `git add`, and `git commit` run.
 
-[Install](#install) · [How it works](#how-it-works) · [Configuration](#configuration) · [Limitations](#limitations) · [Contributing](#contributing)
+[Install](#install) · [How it works](#how-it-works) · [Privacy and security](#privacy-and-security) · [Configuration](#configuration) · [Limitations](#limitations) · [Contributing](#contributing)
 
 </div>
 
@@ -79,11 +79,22 @@ Add the marketplace, then install the plugin:
 /plugin install gitsize-guard@gitsize-guard-marketplace
 ```
 
-**Requirements:** Git and Go **1.22+**, or an absolute `GITSIZE_BIN` path to a binary you built yourself. **Windows requires Git Bash.**
+**Requirements:** Git, plus either Go **1.22+** or a [prebuilt binary](#prebuilt-binaries-no-go-needed). **Windows requires Git Bash.** gitsize-guard works with projects in any language; Go is only used to build the tool itself.
+
+### Prebuilt binaries (no Go needed)
+
+1. Install the plugin as above, then download the archive for your system from the [v0.5.0 release](https://github.com/ratuhin1122/gitsize-guard/releases/tag/v0.5.0): `windows`, `linux` or `darwin` (macOS), with `amd64` (Intel/AMD) or `arm64` (including Apple silicon).
+2. Check it against `SHA256SUMS` from the same release: `sha256sum <archive>`, or `shasum -a 256 <archive>` on macOS.
+3. Extract it to a folder you control, outside your projects.
+4. Set `GITSIZE_BIN` to the full path of the extracted `gitsize` (`gitsize.exe` on Windows), or add its folder to `PATH`. Then restart Claude Code.
+
+If Go is installed too, `GITSIZE_BIN` takes priority over the plugin's own build, and the plugin's own build takes priority over `PATH`. A plugin update does not update a downloaded binary, so download the matching release again.
+
+The binaries are not code-signed, so Windows SmartScreen or macOS Gatekeeper may warn about them. If you prefer not to run them, let the plugin build from source.
 
 **Partial clones:** in a partial clone (one with a promisor remote, such as `git clone --filter=blob:none`), near-duplicate discovery is skipped with a note, because listing and reading HEAD's missing blobs makes git fetch them, even with `GIT_NO_LAZY_FETCH=1`. Tested with **git 2.44.0.windows.1**: with default settings, a `blob:none` clone traced 0 fetches under `GIT_TRACE` for new files, a near-duplicate copy, and a modified tracked file whose HEAD blob is missing (`TestHookPartialCloneDoesNotFetch`). Without the skip, the same test fetched every missing blob. Other git versions have not been tested.
 
-The first Git command builds the binary offline (`GOPROXY=off`, `GOTOOLCHAIN=local`) into `${CLAUDE_PLUGIN_DATA}`. Source changes trigger a rebuild. This repository contains both the [plugin](.claude-plugin/plugin.json) and its [marketplace](.claude-plugin/marketplace.json), with [hook registration](hooks/hooks.json).
+Without a prebuilt binary, the first hook call builds one offline (`GOPROXY=off`, `GOTOOLCHAIN=local`) into `${CLAUDE_PLUGIN_DATA}`. Source changes trigger a rebuild. This repository contains both the [plugin](.claude-plugin/plugin.json) and its [marketplace](.claude-plugin/marketplace.json), with [hook registration](hooks/hooks.json).
 
 <details>
 <summary>Local checkout and manual installation</summary>
@@ -170,6 +181,28 @@ The shim runs binaries only from an absolute `GITSIZE_BIN`, its trusted source b
 Source builds are cached per checkout and isolated from `GOOS`, `GOARCH`, `GOFLAGS`, `go.work`, saved `go env -w` settings, and VCS stamping. Every Git call sets `GIT_NO_LAZY_FETCH=1` and `GIT_OPTIONAL_LOCKS=0`; the analyzer avoids object writes and index refreshes in the repository.
 
 </details>
+
+## Privacy and security
+
+gitsize-guard runs on your computer. It has no network code, telemetry or account, and sends no data to the author.
+
+**When it runs:** before each Claude Code `Bash`, `PowerShell` and `Write` call, through one [hook script](hooks/pretooluse-gitsize.sh). `gitsize analyze` and `gitsize history` run only when you or Claude call them.
+
+**What it reads**
+
+- The hook input from Claude Code: the command, or the file path and content for `Write`, and the working directory.
+- Sizes and content of files about to be added, and Git data such as paths, blob sizes and `HEAD` content used for comparison.
+- Its own `GITSIZE_*` settings and an optional `.gitsizeallow` file. It does not look for API keys, tokens or passwords.
+
+**What it runs:** your installed `git` and standard shell tools, and `go build` if it needs to build itself. The build is offline (`GOPROXY=off`). Git filters you have configured (other than LFS) may also run while files are measured, and those commands are yours: they can do anything you set them up to do.
+
+**What it writes:** its own build in Claude Code's plugin data folder (or `~/.cache/gitsize-guard`), Go's build cache, and a temporary folder that is removed after each check (if a check is interrupted, a later one removes it). It does not write to your repository or its `.git` folder.
+
+**What Claude sees:** the reason for a `deny` or `ask`, which can include file names and sizes, becomes part of your Claude Code session. So does the output of any `gitsize` command Claude runs.
+
+**What it is not:** a security boundary. It catches accidental repository growth, not someone deliberately avoiding it. See [Limitations](#limitations).
+
+To report a problem, [open an issue](https://github.com/ratuhin1122/gitsize-guard/issues). Leave out private paths and file contents.
 
 ## Configuration
 
