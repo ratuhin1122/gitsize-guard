@@ -24,11 +24,14 @@ gitsize-guard adds a size check to Claude Code's tool flow before those addition
 
 ## Demo
 
-![gitsize-guard blocking a 150 MB commit in a Claude Code session](assets/demo.gif)
+![gitsize-guard blocking a 150 MB commit, then gitsize history showing what made the repository grow](assets/demo-v0.5.0.gif)
 
-A recorded Claude Code session (2.1.355, Sonnet 5.6) with gitsize-guard 0.4.2 loaded via `--plugin-dir`. Asked to commit a 150 MB `model.bin`, Claude ran `git add model.bin && git commit ...`. The hook denied it before it ran, and Claude suggested Git LFS instead. Afterward, `git status` still shows `?? model.bin`, the log has only the initial commit, and `size-pack` is 0 bytes.
+A recorded Claude Code session (2.1.355, Sonnet 5.6) with gitsize-guard 0.5.0 loaded via `--plugin-dir`, in a sample repository with backdated commits:
 
-The animation replays the session's `stream-json` log. Commands, hook output and replies come from the log unchanged, except that long lines are wrapped and parts of the long output are collapsed (marked `…`). The session ran headless (`claude -p`), so the interactive TUI is not shown.
+1. **Block a large commit.** Asked to commit a 150 MB `model.bin`, Claude set up Git LFS and staged the file in one command. The hook denied it before it ran, because it can't see an LFS rule that the same command is about to add. Claude then set up LFS as its own step, and the commit stored only a small pointer in Git.
+2. **Find what made the repository grow.** Claude ran [`gitsize history`](#repository-growth-history). It showed that 22.9 MB of the 32.2 MB total came from `data/samples.parquet`, a dataset that was deleted the next day but is still in the history.
+
+The animation replays the session's `stream-json` logs. Commands, hook output and replies come from the logs, except that long lines are wrapped, long output and replies are shortened (marked `…`), and colors and pauses are added. The session ran headless (`claude -p`, resumed for the second prompt), so the interactive TUI is not shown. The `gitsize` binary was built from source and added to `PATH`.
 
 <details>
 <summary>Try the demo or check a threshold locally</summary>
