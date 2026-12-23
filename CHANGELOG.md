@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0
+
+- Add `gitsize history`, a read-only report of repository growth: totals, growth by month, and the largest commits and files, as text or JSON (`--json`). Sizes are raw (uncompressed) blob bytes, the metric the guard already uses.
+- Count each blob once, at the first commit that introduces it. Renames, copies and re-added files add nothing; a merge is charged only for content in none of its parents. Git LFS files count as their pointer and submodules as 0.
+- Add `--since` (revision or date), `--top`, `--max-commits` / `GITSIZE_HISTORY_MAX_COMMITS` (default 20000) and `--budget-seconds` / `GITSIZE_HISTORY_BUDGET_SECONDS` (default 20). Invalid values are errors; reaching a limit marks the report as truncated.
+- Never fetch: in a partial clone, blobs not stored locally are skipped and noted, and Git transports are disabled for every call. Shallow clones are noted; treeless clones are an error.
+- The hook's decisions are unchanged.
+
 ## v0.4.2
 
 - Windows: map Git Bash paths (`/c/...`, `/cygdrive/c/...`) to drive paths before resolving `cd`, `-C`, `--git-dir`, `--work-tree` and pathspecs. Rooted MSYS paths such as `/tmp` count as outside the repository, so a commit message written to `/tmp` is no longer a false denial.

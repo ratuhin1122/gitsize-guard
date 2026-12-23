@@ -290,6 +290,120 @@ Per-file `generated` metadata contains `category`, `confidence` (`strong` or `we
 - Does not remove files already committed, unstage files, or rewrite history.
 - Budget exhaustion can skip an advisory. A skip note alone does not trigger a hook decision, so a low-size-risk check can return empty output with exit `0`.
 
+## Repository growth history
+
+`gitsize history` shows how the checked-out branch (`HEAD`) grew: totals, growth by month, and the largest commits and files. It reads local Git data, writes nothing, and never fetches.
+
+```bash
+gitsize history
+gitsize history --since 2026-01-01 --top 20
+gitsize history --since v0.4.0 --json
+```
+
+| CLI flag | Environment variable | Default | Meaning / accepted values |
+| --- | --- | --- | --- |
+| `--repo` | — | `.` | Any directory of the repository |
+| `--since` | — | all history | Commits after a revision, or from a date (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or RFC 3339; UTC unless it has an offset) |
+| `--max-commits` | `GITSIZE_HISTORY_MAX_COMMITS` | `20000` | Newest commits to read, `1`–`10000000` |
+| `--budget-seconds` | `GITSIZE_HISTORY_BUDGET_SECONDS` | `20` | Time limit, `1`–`86400` |
+| `--top` | — | `10` | Entries in each top list, `1`–`100` |
+| `--json` | — | off | Machine-readable output |
+
+An explicit flag overrides its environment variable. Invalid values are errors (exit `2`), never ignored.
+
+<details>
+<summary>Sample output</summary>
+
+A repository where a 50 MB file was added in an old commit and deleted later (`--top 1`, some months omitted):
+
+```text
+Repository growth: raw (uncompressed) blob bytes, counted at the first commit that adds them
+
+Totals
+  commits scanned  23
+  blobs counted    22
+  raw bytes added  52471606 (50.0 MB)
+  scan time        1.33s
+  truncated        no
+
+Growth by month (commit date, UTC)
+  month       raw added    cumulative
+  2026-01           6 B           6 B
+  2026-02       50.0 MB       50.0 MB
+  2026-03           0 B       50.0 MB
+  ...
+
+Top commits by raw bytes added
+     50.0 MB  e5762fe78c32  2026-02-10  Test Author  Add model weights (#2)  [PR #2]
+              largest: models/weights.bin (50.0 MB)
+
+Top files by raw size (path when first added)
+     50.0 MB  e5762fe78c32  models/weights.bin
+```
+
+The same scan with `--json` (one month shown):
+
+```json
+{
+  "metric": "raw (uncompressed) blob bytes",
+  "totals": {
+    "commits_scanned": 23,
+    "blobs_counted": 22,
+    "raw_bytes": 52471606,
+    "scan_ms": 1691,
+    "truncated": false
+  },
+  "months": [
+    {
+      "month": "2026-02",
+      "raw_bytes": 52428800,
+      "cumulative_raw_bytes": 52428806
+    }
+  ],
+  "top_commits": [
+    {
+      "hash": "e5762fe78c324200739361d482b30405542056d3",
+      "date": "2026-02-10T00:00:00Z",
+      "author": "Test Author",
+      "subject": "Add model weights (#2)",
+      "pr": 2,
+      "raw_bytes": 52428800,
+      "largest_file": {
+        "path": "models/weights.bin",
+        "raw_bytes": 52428800,
+        "commit": "e5762fe78c324200739361d482b30405542056d3"
+      }
+    }
+  ],
+  "top_files": [
+    {
+      "path": "models/weights.bin",
+      "raw_bytes": 52428800,
+      "commit": "e5762fe78c324200739361d482b30405542056d3"
+    }
+  ],
+  "missing_blobs": 0,
+  "notes": []
+}
+```
+
+</details>
+
+### How growth is attributed
+
+Commits are read parents first. Each blob counts once, at the **first commit that introduces it**, so renames, copies, reverts and re-added files add nothing. A merge is charged only for content that is in none of its parents, such as a conflict resolution; the rest stays with the branch commits. Git LFS files count as their pointer, and submodules count as 0. Months and dates use the committer date in UTC.
+
+With `--since`, older commits are still read (within the limits), so content that already existed is not counted as new. Cumulative totals start at 0.
+
+### Growth history limits
+
+- Sizes are **raw, not packed**. Git compresses and deltas objects, so `.git` and clone sizes are usually smaller.
+- **Rewriting history changes the results** (rebase, squash, `git filter-repo`): the report describes the history as it is now. Other branches, tags and stashes are not included.
+- **Shallow and partial clones give partial results.** In a shallow clone, the oldest available commits are charged with everything they contained. In a `blob:none` clone, blobs not stored locally are skipped and counted in the notes. A treeless (`tree:0`) clone is an error.
+- **Pull request numbers come only from commit subjects**: `(#123)` or `Merge pull request #123`. The GitHub API is never called, so numbers can be missing or wrong.
+- Reaching `--max-commits`, the time budget, or a built-in cap of 1,000,000 distinct blobs marks the report as truncated, says why in the notes, and exits `0`. The time budget drops the newest commits, because reading starts at the oldest.
+- It is **a report only**: it does not change what the hook asks about or blocks.
+
 ## Limitations
 
 - Only Claude Code **Bash, PowerShell and Write tool calls** trigger the hook. PowerShell commands are read with the shell parser when they use plain syntax; variables, script blocks, here-strings or backtick escapes in a command that mentions git staging prompt for confirmation. Manual Git commits bypass it; for those, consider a separate pre-commit check using `gitsize analyze --staged`.
@@ -339,7 +453,6 @@ Per-file `generated` metadata contains `category`, `confidence` (`strong` or `we
 
 - Verify the plugin in a live Claude Code session and record the demo.
 - Run the v0.4.2 suite on macOS.
-- Explore historical repository-growth tracking.
 
 ## Contributing
 
