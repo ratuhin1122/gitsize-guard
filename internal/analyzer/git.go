@@ -23,11 +23,19 @@ func runGit(dir string, stdin []byte, env []string, args ...string) ([]byte, err
 	return runGitContext(context.Background(), dir, stdin, env, args...)
 }
 
-func runGitContext(ctx context.Context, dir string, stdin []byte, env []string, args ...string) ([]byte, error) {
+// GitCommand prepares `git <args...>` in dir with gitEnv applied, for callers
+// that stream its output.
+func GitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.WaitDelay = 250 * time.Millisecond
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), gitEnv...), env...)
+	cmd.Env = append(os.Environ(), gitEnv...)
+	return cmd
+}
+
+func runGitContext(ctx context.Context, dir string, stdin []byte, env []string, args ...string) ([]byte, error) {
+	cmd := GitCommand(ctx, dir, args...)
+	cmd.Env = append(cmd.Env, env...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

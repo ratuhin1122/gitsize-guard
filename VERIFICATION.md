@@ -1859,3 +1859,153 @@ $ gofmt -l .
 The v0.4.1 section above lists `make`, `npm/yarn/pnpm run` and `npx` as fixed. That was wrong for a bare `git commit`: those forms are treated as changing files but not the index, so they are denied before `git add` but not before `git commit -m x`. The v0.4.1 CHANGELOG entry has been corrected. The v0.4.1 text is left as written.
 
 Nothing in this section was tested in headless mode, and no merge or release tag was created.
+
+## v0.5.0 verification — 2026-12-23
+
+**Platform:** Windows 11, go1.27.0, git 2.44.0.windows.1, run from Git Bash. **Branch:** `feat/growth-history`, from `264d97b`.
+
+### `gitsize history` on three repositories
+
+A script ran `gitsize history --repo <repo> --top 3` on this repository, on Taintwatch, and on a throwaway repository with a 50 MiB file added in its second commit and deleted in its third, followed by 20 small commits. It computed the SHA-256 of every file under `.git` before and after each scan; "entries" counts files and directories.
+
+```text
+expected 50 MB commit: e5762fe78c324200739361d482b30405542056d3
+
+##### gitsize-guard: exit=0 stderr=b''
+Repository growth: raw (uncompressed) blob bytes, counted at the first commit that adds them
+
+Totals
+  commits scanned  48
+  blobs counted    201
+  raw bytes added  3147808 (3.0 MB)
+  scan time        0.42s
+  truncated        no
+
+Growth by month (commit date, UTC)
+  month       raw added    cumulative
+  2026-09      352.2 KB      352.2 KB
+  2026-10      819.9 KB        1.1 MB
+  2026-11      214.9 KB        1.4 MB
+  2026-12        1.6 MB        3.0 MB
+
+Top commits by raw bytes added
+      1.2 MB  d24eb262cd2d  2026-12-22  Tuhin  Replace the demo placeholder with a recorded session
+              largest: assets/demo.gif (1.2 MB)
+    297.1 KB  bd7736b0557f  2026-12-22  Tuhin  Fix Windows path and launcher bypasses (v0.4.2)
+              largest: VERIFICATION.md (95.9 KB)
+    214.9 KB  ea39f03d9b20  2026-11-02  Tuhin  Fix interpreter bypass and add fail-safe (v0.4.1)
+              largest: VERIFICATION.md (91.7 KB)
+
+Top files by raw size (path when first added)
+      1.2 MB  d24eb262cd2d  assets/demo.gif
+     97.3 KB  07344cf81c0f  VERIFICATION.md
+     95.9 KB  bd7736b0557f  VERIFICATION.md
+.git SHA-256: 710 entries, identical=True
+
+##### Taintwatch: exit=0 stderr=b''
+Repository growth: raw (uncompressed) blob bytes, counted at the first commit that adds them
+
+Totals
+  commits scanned  33
+  blobs counted    663
+  raw bytes added  2816425 (2.7 MB)
+  scan time        1.41s
+  truncated        no
+
+Growth by month (commit date, UTC)
+  month       raw added    cumulative
+  2026-10        2.7 MB        2.7 MB
+
+Top commits by raw bytes added
+    206.6 KB  084bd34679bc  2026-10-22  Tuhin  feat: add Taintwatch CLI implementation, policies, hooks, and tests
+              largest: docs/ASSUMPTIONS.md (19.2 KB)
+    205.9 KB  00d6b760d5d4  2026-10-22  Tuhin  feat: add Taintwatch state management, test suites, and documentation
+              largest: docs/ASSUMPTIONS.md (23.4 KB)
+    173.0 KB  9ecb86306ee8  2026-10-22  Tuhin  feat: add Taintwatch security policy engine, taint tracking, and auditing commands
+              largest: internal/rules/rules.go (11.5 KB)
+
+Top files by raw size (path when first added)
+     71.7 KB  ed03830b6db5  docs/measurements/stabilization/eval.json
+     24.4 KB  f75769d8ef30  docs/EVAL.md
+     23.5 KB  418387feb262  docs/ASSUMPTIONS.md
+.git SHA-256: 1342 entries, identical=True
+
+##### throwaway 50 MB repo: exit=0 stderr=b''
+Repository growth: raw (uncompressed) blob bytes, counted at the first commit that adds them
+
+Totals
+  commits scanned  23
+  blobs counted    22
+  raw bytes added  52471606 (50.0 MB)
+  scan time        1.33s
+  truncated        no
+
+Growth by month (commit date, UTC)
+  month       raw added    cumulative
+  2026-01           6 B           6 B
+  2026-02       50.0 MB       50.0 MB
+  2026-03           0 B       50.0 MB
+  2026-04        5.9 KB       50.0 MB
+  2026-05        8.0 KB       50.0 MB
+  2026-06        6.4 KB       50.0 MB
+  2026-07        8.6 KB       50.0 MB
+  2026-08        8.6 KB       50.0 MB
+  2026-09        4.3 KB       50.0 MB
+
+Top commits by raw bytes added
+     50.0 MB  e5762fe78c32  2026-02-10  Test Author  Add model weights (#2)  [PR #2]
+              largest: models/weights.bin (50.0 MB)
+      2.1 KB  08a78d83d3f0  2026-07-02  Test Author  Small change 14
+              largest: src/app.txt (2.1 KB)
+      2.1 KB  29165a71252a  2026-07-18  Test Author  Small change 16
+              largest: src/app.txt (2.1 KB)
+
+Top files by raw size (path when first added)
+     50.0 MB  e5762fe78c32  models/weights.bin
+      2.1 KB  08a78d83d3f0  src/app.txt
+      2.1 KB  29165a71252a  src/app.txt
+.git SHA-256: 197 entries, identical=True
+```
+
+- The 50 MiB commit is the top commit, and its file the top file.
+- Every `.git` was identical after the scan.
+- This repository's total matches an independent count with `git rev-list --objects HEAD` and `git cat-file --batch-check`: 201 blobs, 3147808 bytes.
+- A synthetic repository of 20,501 commits hit the default limit of 20,000 and took 2.98 s of the 20 s budget. Peak memory was not measured.
+
+### Three full race runs compared with the baseline
+
+The baseline (`go test -race -count=1 ./...` before any change) was 625 passing leaf tests, 0 failing, 2 skipped. Each run below is the same command split into three parallel parts with `-run` / `-skip`; "baseline tests not run" and "run twice" check that the split covers every test exactly once.
+
+```text
+run 1: exit codes 0 0 0, 289s
+run 2: exit codes 0 0 0, 265s
+run 3: exit codes 0 0 0, 276s
+run 1: 668 pass, 0 fail, 2 skip; races/panics: 0; baseline tests not run: 0; run twice: 0; new failures: none
+run 2: 668 pass, 0 fail, 2 skip; races/panics: 0; baseline tests not run: 0; run twice: 0; new failures: none
+run 3: 668 pass, 0 fail, 2 skip; races/panics: 0; baseline tests not run: 0; run twice: 0; new failures: none
+```
+
+An earlier set of three runs, split into six parts, is not counted: it had 4, 5 and 4 failures, in different tests each time. All but one reported `exec: WaitDelay expired before I/O complete`: with six race builds at once on this 8 GB machine, finished git processes could not deliver their output within the helper's 250 ms. The other, `TestGeneratedHookTinyBudgetFailsOpen`, got an empty control decision, for which the log shows no cause. The set also showed that `history` could fail this way on a busy machine, so its own git calls now wait 2 s; the hook's wait and all time budgets are unchanged. The scans above ran before that change; the final build gives the same reports apart from the scan time.
+
+### Formatting, vet, and manifest validation
+
+```text
+$ gofmt -l .
+(no output)
+$ go vet ./...
+(no output)
+$ claude plugin validate . --strict
+✔ Validation passed
+```
+
+`validate` again warned about the local, gitignored `bin/gitsize.exe`, which is not shipped. Linux is covered by the pull request's CI, not by a local run; macOS was not tested. No tag or release was created.
+
+### CI: background git maintenance in test setup
+
+The first CI run for the pull request passed on Windows and failed on Ubuntu, in two existing tests (`TestGeneratedReadOnlyIntegration` and `TestGeneratedTrackedPrefixes`):
+
+```text
+analysis changed or removed .git file "objects/maintenance.lock"
+```
+
+The analyzer did not touch that file. `git commit` in the test setup starts `git maintenance run --auto` in the background on newer git versions, and its lock file disappeared between the two checksums. The failure did not reproduce locally, but its cause did: on git 2.53.0 (WSL Ubuntu), the three `.git` checksum tests started background maintenance 23 times. The test setup now sets `maintenance.auto=false`, which brings that to 0. The assertions and production code are unchanged.

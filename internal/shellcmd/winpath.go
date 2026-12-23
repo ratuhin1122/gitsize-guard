@@ -26,6 +26,9 @@ func nativePath(p string) string {
 	return p
 }
 
+// NativePath is nativePath for paths given to the CLI itself.
+func NativePath(p string) string { return nativePath(p) }
+
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // isAbs reports whether p does not depend on the current directory. On

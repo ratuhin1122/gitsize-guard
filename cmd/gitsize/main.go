@@ -22,6 +22,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  analyze   Report the size impact of files on a git repository")
+	fmt.Fprintln(w, "  history   Report how the repository grew over time (read-only)")
 	fmt.Fprintln(w, "  hook      Run as a Claude Code PreToolUse hook (reads the hook payload on stdin)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Flags for 'analyze':")
@@ -30,7 +31,15 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --staged              Analyze the changes already staged in the index")
 	fmt.Fprintln(w, "  --pending             Analyze everything `git add -A && git commit` would record")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Flags for both:")
+	fmt.Fprintln(w, "Flags for 'history':")
+	fmt.Fprintln(w, "  --repo <path>         Repository to scan (default: current directory)")
+	fmt.Fprintln(w, "  --since <date|rev>    Report only commits after a revision, or from a date (YYYY-MM-DD or RFC 3339, UTC)")
+	fmt.Fprintln(w, "  --max-commits <int>   Newest commits to read (default 20000, or $GITSIZE_HISTORY_MAX_COMMITS)")
+	fmt.Fprintln(w, "  --budget-seconds <int>  Time limit (default 20, or $GITSIZE_HISTORY_BUDGET_SECONDS)")
+	fmt.Fprintln(w, "  --top <int>           Entries in the top commit and file lists, 1 to 100 (default 10)")
+	fmt.Fprintln(w, "  --json                Print JSON instead of text")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Flags for 'analyze' and 'hook':")
 	fmt.Fprintln(w, "  --warning-mb <int>    Warning threshold in MB (default 50, or $GITSIZE_WARNING_MB)")
 	fmt.Fprintln(w, "  --failure-mb <int>    Failure threshold in MB (default 100, or $GITSIZE_FAILURE_MB)")
 	fmt.Fprintln(w, "  --near-dup=<bool>     Detect near duplicates (default true, or $GITSIZE_NEARDUP=0/1)")
@@ -41,6 +50,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --generated-strict-weak=<bool>  Ask on weak matches (default false, or $GITSIZE_GENERATED_STRICT_WEAK=0/1)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "'analyze' exits 0 for low or medium risk, 1 for high risk, 2 on error.")
+	fmt.Fprintln(w, "'history' exits 0 when it could report, even if truncated, and 2 on error.")
 	fmt.Fprintln(w, "'hook' always exits 0 and prints a permission decision only when it has one.")
 }
 
@@ -53,6 +63,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "analyze":
 		return runAnalyze(args[1:], stdout, stderr)
+	case "history":
+		return runHistory(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(args[1:], stdin, stdout, stderr)
 	case "help", "-h", "--help":
